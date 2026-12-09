@@ -176,4 +176,35 @@ gcp_ui="$(helm template dashboard-ui "$ui_chart" -f "$ui_file" --set gcp.enabled
 [ "$(printf '%s\n%s\n' "$gcp" "$gcp_ui" | yq 'select(.kind == "Ingress") | .metadata.name' | grep -c -v -e '^---$' -e '^$' || true)" = "0" ] || fail "gcp render produced an AWS Ingress"
 [ "$(printf '%s\n' "$gcp" | yq 'select(.kind == "Gateway") | .metadata.name' | grep -c -v -e '^---$' -e '^$' || true)" != "0" ] || fail "gcp render produced no Gateway"
 
+# isolated control-plane builds
+builds_count() {
+  printf '%s\n' "$1" | yq 'select(.metadata.namespace == "ctl-api-builds" or .kind == "Namespace" or .kind == "PriorityClass") | .kind' | grep -c -v -e '^---$' -e '^$' || true
+}
+build_env() {
+  printf '%s\n' "$1" | yq "select(.kind == \"ConfigMap\" and .metadata.name == \"ctl-api\") | .data.$2"
+}
+[ "$(builds_count "$default_out")" = "0" ] || fail "build resources rendered with default values"
+[ "$(build_env "$default_out" CONTROL_PLANE_BUILD_ISOLATION)" = "null" ] || fail "build isolation configured with default values"
+
+build_args=(-n ctl-api --set serviceAccount.name=ctl-api --set image.repository=example.com/ctl-api --set image.tag=v1 --set controlPlaneBuilds.enabled=true)
+builds="$(helm template ctl-api "$chart" "${build_args[@]}" \
+  --set 'controlPlaneBuilds.nodeSelector.nuon\.co/pool=builds' \
+  --set 'controlPlaneBuilds.tolerations[0].key=nuon.co/builds' --set 'controlPlaneBuilds.tolerations[0].effect=NoSchedule' \
+  --set 'controlPlaneBuilds.tolerations[1].key=dedicated' --set 'controlPlaneBuilds.tolerations[1].value=builds' --set 'controlPlaneBuilds.tolerations[1].effect=NoExecute')"
+[ "$(build_env "$builds" CONTROL_PLANE_BUILD_ISOLATION)" = "pod" ] || fail "build isolation not set to pod"
+[ "$(build_env "$builds" CONTROL_PLANE_BUILD_IMAGE)" = "example.com/ctl-api:v1" ] || fail "build image does not default to the ctl-api image"
+[ "$(build_env "$builds" CONTROL_PLANE_BUILD_NODE_SELECTOR)" = "nuon.co/pool=builds" ] || fail "build node selector format"
+[ "$(build_env "$builds" CONTROL_PLANE_BUILD_TOLERATIONS)" = "nuon.co/builds:NoSchedule,dedicated=builds:NoExecute" ] || fail "build tolerations format"
+[ "$(build_env "$builds" CONTROL_PLANE_BUILD_RUNNER_API_URL)" = "http://ctl-api-runner.ctl-api.svc.cluster.local:8080" ] || fail "build runner API URL default"
+[ "$(builds_count "$builds")" = "5" ] || fail "want namespace, service account, role, binding and network policy without warm capacity"
+[ "$(printf '%s\n' "$builds" | yq 'select(.kind == "ServiceAccount" and .metadata.namespace == "ctl-api-builds") | .automountServiceAccountToken')" = "false" ] || fail "executor service account mounts its token"
+[ "$(printf '%s\n' "$builds" | yq 'select(.kind == "Namespace") | .metadata.labels."pod-security.kubernetes.io/enforce"')" = "restricted" ] || fail "builds namespace does not enforce restricted"
+[ "$(printf '%s\n' "$builds" | yq 'select(.kind == "RoleBinding" and .metadata.namespace == "ctl-api-builds") | .subjects[0].name')" = "ctl-api" ] || fail "dispatcher role not bound to the worker service account"
+[ "$(printf '%s\n' "$builds" | yq 'select(.kind == "NetworkPolicy") | .spec.egress[2].to[0].ipBlock.except | contains(["169.254.0.0/16", "10.0.0.0/8"])')" = "true" ] || fail "network policy allows metadata or private ranges"
+[ "$(builds_count "$(helm template ctl-api "$chart" "${build_args[@]}" --set controlPlaneBuilds.warm.enabled=true)")" = "8" ] || fail "warm capacity resources missing"
+[ "$(builds_count "$(helm template ctl-api "$chart" "${build_args[@]}" --set controlPlaneBuilds.networkPolicy.enabled=false --set controlPlaneBuilds.createNamespace=false)")" = "3" ] || fail "network policy or namespace rendered while disabled"
+if helm template ctl-api "$chart" --set controlPlaneBuilds.enabled=true >/dev/null 2>&1; then
+  fail "build isolation rendered without an image"
+fi
+
 echo "ctl-api render tests passed"

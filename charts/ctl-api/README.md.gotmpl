@@ -27,6 +27,18 @@ The chart supports both AWS (ALB-based ingress) and GCP (Gateway API) deployment
 helm install ctl-api oci://ghcr.io/nuonco/charts/ctl-api --version <version>
 ```
 
+## Isolated control-plane builds
+
+`controlPlaneBuilds.enabled: true` runs control-plane builds that execute customer code (terraform, helm, kubernetes
+manifest, pulumi and sandbox builds) as one-off Jobs in `controlPlaneBuilds.namespace` instead of inside the worker. A
+build pod gets only a token scoped to its job: no service account token, no cloud role, and none of the worker's
+environment. The chart creates the namespace with the `restricted` Pod Security level, an executor service account
+with no permissions, a Role that lets the worker create Jobs and their token Secrets there, and a NetworkPolicy that
+allows DNS, the runner API, and public addresses only. The NetworkPolicy needs a CNI that enforces it; on EKS, turn
+on `enableNetworkPolicy` in the VPC CNI. Set `runtimeClassName` (for example `gvisor`), `nodeSelector` and
+`tolerations` to run builds on a dedicated node pool. `warm.enabled` keeps capacity and the executor image ready on
+those nodes so builds do not wait for a node or an image pull.
+
 ## GCP standalone NEGs
 
 When the load balancer is managed outside the cluster (for example by the install's Terraform), set

@@ -1,6 +1,6 @@
 # ctl-api
 
-![Version: 0.13.0](https://img.shields.io/badge/Version-0.13.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 0.0.1](https://img.shields.io/badge/AppVersion-0.0.1-informational?style=flat-square)
+![Version: 0.14.0](https://img.shields.io/badge/Version-0.14.0-informational?style=flat-square) ![Type: application](https://img.shields.io/badge/Type-application-informational?style=flat-square) ![AppVersion: 0.0.1](https://img.shields.io/badge/AppVersion-0.0.1-informational?style=flat-square)
 
 A helm chart for deploying the ctl-api (api and workers).
 
@@ -18,6 +18,18 @@ The chart supports both AWS (ALB-based ingress) and GCP (Gateway API) deployment
 ```bash
 helm install ctl-api oci://ghcr.io/nuonco/charts/ctl-api --version <version>
 ```
+
+## Isolated control-plane builds
+
+`controlPlaneBuilds.enabled: true` runs control-plane builds that execute customer code (terraform, helm, kubernetes
+manifest, pulumi and sandbox builds) as one-off Jobs in `controlPlaneBuilds.namespace` instead of inside the worker. A
+build pod gets only a token scoped to its job: no service account token, no cloud role, and none of the worker's
+environment. The chart creates the namespace with the `restricted` Pod Security level, an executor service account
+with no permissions, a Role that lets the worker create Jobs and their token Secrets there, and a NetworkPolicy that
+allows DNS, the runner API, and public addresses only. The NetworkPolicy needs a CNI that enforces it; on EKS, turn
+on `enableNetworkPolicy` in the VPC CNI. Set `runtimeClassName` (for example `gvisor`), `nodeSelector` and
+`tolerations` to run builds on a dedicated node pool. `warm.enabled` keeps capacity and the executor image ready on
+those nodes so builds do not wait for a node or an image pull.
 
 ## GCP standalone NEGs
 
@@ -232,6 +244,24 @@ The `env` map is passed directly into the ConfigMap consumed by all API and work
 | api.topologySpreadConstraints | list | `[]` | Topology spread constraints for API pods (applied to admin, auth, public, runner, startup) |
 | auth.enabled | bool | `false` | Enable the auth API endpoint |
 | auth.envSecrets | list | `[]` | Secrets specific to the auth API |
+| controlPlaneBuilds.createNamespace | bool | `true` | Create the namespace. Set to `false` when it is managed outside the chart. |
+| controlPlaneBuilds.enabled | bool | `false` | Run control-plane builds that execute customer code (terraform, helm, kubernetes manifest, pulumi and sandbox builds) as one-off pods in their own namespace instead of inside the worker. Sets `CONTROL_PLANE_BUILD_ISOLATION=pod` on the workers. Sandbox-mode orgs and GCP control planes stay in-process. |
+| controlPlaneBuilds.image.repository | string | `""` | Executor image repository. Defaults to `image.repository`; the executor is the ctl-api binary run as `build-executor`. |
+| controlPlaneBuilds.image.tag | string | `""` | Executor image tag. Defaults to `image.tag`. |
+| controlPlaneBuilds.namespace | string | `"ctl-api-builds"` | Namespace the build pods run in. |
+| controlPlaneBuilds.networkPolicy.deniedCIDRs | list | `["0.0.0.0/8","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","100.64.0.0/10","169.254.0.0/16"]` | Ranges build pods may not reach: private networks, carrier-grade NAT, link-local (which includes instance metadata), and `0.0.0.0/8`. |
+| controlPlaneBuilds.networkPolicy.enabled | bool | `true` | Deny ingress to the builds namespace and limit egress to DNS, the runner API, and addresses outside `deniedCIDRs`. Needs a CNI that enforces NetworkPolicy; on EKS, the VPC CNI with `enableNetworkPolicy`. A build pod refuses to run when it can reach instance metadata or the Kubernetes API, so disable this only if you supply your own. |
+| controlPlaneBuilds.nodeSelector | object | `{}` | Node selector for build pods. |
+| controlPlaneBuilds.resources.cpu | string | `"2"` | CPU request and limit per build pod. |
+| controlPlaneBuilds.resources.ephemeralStorage | string | `"20Gi"` | Size of the build pod's `/tmp` workspace. |
+| controlPlaneBuilds.resources.memory | string | `"4Gi"` | Memory request and limit per build pod. |
+| controlPlaneBuilds.runnerAPIURL | string | `""` | Runner API URL the build pods call. Defaults to the in-cluster runner Service. |
+| controlPlaneBuilds.runtimeClassName | string | `""` | RuntimeClass for build pods, e.g. `gvisor`. |
+| controlPlaneBuilds.serviceAccountName | string | `"ctl-api-build-executor"` | Service account the build pods run as. It has no RBAC, no cloud role, and its token is never mounted. |
+| controlPlaneBuilds.tolerations | list | `[]` | Tolerations for build pods. Only `key`, `value` and `effect` are used; a toleration without a value matches any value. |
+| controlPlaneBuilds.warm.enabled | bool | `false` | Keep build capacity ready so builds skip node provisioning and image pulls. Runs low-priority placeholder pods that real builds preempt, and a DaemonSet that keeps the executor image cached on build nodes. |
+| controlPlaneBuilds.warm.pauseImage | string | `"registry.k8s.io/pause:3.10"` | Image for the placeholder and cache-holding containers. |
+| controlPlaneBuilds.warm.placeholders | int | `1` | Placeholder pods, each reserving one build's `resources`. |
 | env | object | `{}` | Environment variables set via the ConfigMap (key/value pairs) |
 | envSecrets | list | `[]` | Secrets to inject as environment variables Example: ```yaml envSecrets:   - name: SECRET_KEY     valueFrom:       name: my-secret       key: secret-key ``` |
 | environment | string | `""` | Deployment environment name (e.g. `production`, `staging`) |

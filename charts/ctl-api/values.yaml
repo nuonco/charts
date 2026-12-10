@@ -295,3 +295,51 @@ worker:
   #         memory: "256Mi"
   # ```
   instances: []
+
+controlPlaneBuilds:
+  # -- Run control-plane builds that execute customer code (terraform, helm, kubernetes manifest, pulumi and sandbox builds) as one-off pods in their own namespace instead of inside the worker. Sets `CONTROL_PLANE_BUILD_ISOLATION=pod` on the workers. Sandbox-mode orgs and GCP control planes stay in-process.
+  enabled: false
+  # -- Namespace the build pods run in.
+  namespace: ctl-api-builds
+  # -- Create the namespace. Set to `false` when it is managed outside the chart.
+  createNamespace: true
+  # -- Service account the build pods run as. It has no RBAC, no cloud role, and its token is never mounted.
+  serviceAccountName: ctl-api-build-executor
+  image:
+    # -- Executor image repository. Defaults to `image.repository`; the executor is the ctl-api binary run as `build-executor`.
+    repository: ""
+    # -- Executor image tag. Defaults to `image.tag`.
+    tag: ""
+  # -- RuntimeClass for build pods, e.g. `gvisor`.
+  runtimeClassName: ""
+  # -- Node selector for build pods.
+  nodeSelector: {}
+  # -- Tolerations for build pods. Only `key`, `value` and `effect` are used; a toleration without a value matches any value.
+  tolerations: []
+  resources:
+    # -- CPU request and limit per build pod.
+    cpu: "2"
+    # -- Memory request and limit per build pod.
+    memory: 4Gi
+    # -- Size of the build pod's `/tmp` workspace.
+    ephemeralStorage: 20Gi
+  # -- Runner API URL the build pods call. Defaults to the in-cluster runner Service.
+  runnerAPIURL: ""
+  networkPolicy:
+    # -- Deny ingress to the builds namespace and limit egress to DNS, the runner API, and addresses outside `deniedCIDRs`. Needs a CNI that enforces NetworkPolicy; on EKS, the VPC CNI with `enableNetworkPolicy`. A build pod refuses to run when it can reach instance metadata or the Kubernetes API, so disable this only if you supply your own.
+    enabled: true
+    # -- Ranges build pods may not reach: private networks, carrier-grade NAT, link-local (which includes instance metadata), and `0.0.0.0/8`.
+    deniedCIDRs:
+      - 0.0.0.0/8
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+      - 100.64.0.0/10
+      - 169.254.0.0/16
+  warm:
+    # -- Keep build capacity ready so builds skip node provisioning and image pulls. Runs low-priority placeholder pods that real builds preempt, and a DaemonSet that keeps the executor image cached on build nodes.
+    enabled: false
+    # -- Placeholder pods, each reserving one build's `resources`.
+    placeholders: 1
+    # -- Image for the placeholder and cache-holding containers.
+    pauseImage: registry.k8s.io/pause:3.10

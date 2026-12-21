@@ -23,6 +23,24 @@ if helm template runner "${chart_dir}" --namespace nuon-runner >/dev/null 2>&1; 
   exit 1
 fi
 
+grep -q 'name: RUNNER_API_TOKEN' "${rendered}"
+grep -q 'RUNNER_API_URL: https://runner.example.com' "${rendered}"
+keyless="${chart_dir}/ci/test-values.yaml"
+helm lint "${chart_dir}" --values "${keyless}"
+pod=$(helm template runner "${chart_dir}" --values "${keyless}")
+grep -q 'RUNNER_AUTH_METHOD: sts-bound' <<<"${pod}"
+grep -q 'CLOUD_PROVIDER: aws' <<<"${pod}"
+if grep -Eq 'RUNNER_API_TOKEN|secretKeyRef|checksum/secret-reference' <<<"${pod}"; then
+  echo "keyless runner references a token Secret" >&2
+  exit 1
+fi
+for override in config.authMethod= config.authMethod=iid existingSecret=runner-token; do
+  if helm template runner "${chart_dir}" --values "${keyless}" --set "${override}" >/dev/null 2>&1; then
+    echo "invalid auth configuration rendered with ${override}" >&2
+    exit 1
+  fi
+done
+
 tag_rendered=$(helm template runner "${chart_dir}" \
   --namespace nuon-runner \
   --values "${values}" \
@@ -48,7 +66,7 @@ extra_rendered=$(helm template runner "${chart_dir}" \
   --set extraEnv.EXTRA_SETTING=enabled)
 grep -q 'EXTRA_SETTING: enabled' <<<"${extra_rendered}"
 
-for name in GITHUB_TOKEN HOST_IP RUNNER_ID; do
+for name in GITHUB_TOKEN HOST_IP RUNNER_ID RUNNER_API_URL RUNNER_AUTH_METHOD CLOUD_PROVIDER; do
   for schema_flag in "" --skip-schema-validation; do
     if helm template runner "${chart_dir}" --namespace nuon-runner \
       --values "${values}" ${schema_flag} --set "extraEnv.${name}=x" >/dev/null 2>&1; then

@@ -7,7 +7,11 @@ RUNNER_ID: {{ required "config.runnerId is required" .Values.config.runnerId | q
 {{- if not (regexMatch "^https://[^\\s\"]+$" $apiUrl) }}
 {{- fail "config.apiUrl must be an https:// URL; the runner token is sent to it" }}
 {{- end }}
-API_URL: {{ $apiUrl | quote }}
+RUNNER_API_URL: {{ $apiUrl | quote }}
+{{- if .Values.config.authMethod }}
+RUNNER_AUTH_METHOD: {{ .Values.config.authMethod | quote }}
+CLOUD_PROVIDER: "aws"
+{{- end }}
 NUON_DEBUG: {{ .Values.config.debug | default false | toString | quote }}
 {{- end -}}
 
@@ -21,6 +25,9 @@ the container. extraEnv may not override them.
 - SERVICE_VERSION
 - RUNNER_ID
 - API_URL
+- RUNNER_API_URL
+- RUNNER_AUTH_METHOD
+- CLOUD_PROVIDER
 - NUON_DEBUG
 - HOST_IP
 - HOST_NAME

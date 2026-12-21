@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
-  "required": ["config", "existingSecret", "image", "podIdentity"],
+  "required": ["config", "image", "podIdentity"],
   "properties": {
     "nameOverride": { "$ref": "#/$defs/dnsLabel" },
     "fullnameOverride": { "$ref": "#/$defs/dnsLabel" },
@@ -16,6 +16,7 @@
           "format": "uri",
           "pattern": "^https://[^\\s\"]+$"
         },
+        "authMethod": { "type": "string", "enum": ["", "sts-bound"] },
         "debug": { "type": "boolean" }
       }
     },
@@ -30,7 +31,7 @@
       "additionalProperties": { "type": ["string", "number", "boolean"] }
     },
     "command": { "type": "string", "enum": ["install", "org"] },
-    "existingSecret": { "type": "string", "minLength": 1 },
+    "existingSecret": { "type": "string" },
     "existingSecretKey": { "type": "string", "minLength": 1 },
     "image": {
       "type": "object",

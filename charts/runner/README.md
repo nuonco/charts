@@ -1,22 +1,35 @@
 # Runner Helm Chart
 
 This chart deploys one Nuon runner into a pre-existing namespace. The caller
-owns the namespace, ServiceAccount, EKS Pod Identity association, runner token
+owns the namespace, ServiceAccount, EKS Pod Identity association, optional runner token
 Secret, networking policy, and admission policy.
 
 The chart requires:
 
 - a runner image reference: either `image.digest` (preferred, immutable) or
   `image.tag`, but not both;
-- an existing Secret containing `RUNNER_API_TOKEN`;
+- `config.authMethod: sts-bound` or an existing Secret containing `RUNNER_API_TOKEN`;
 - an existing ServiceAccount associated with an EKS Pod Identity role; and
 - `config.runnerId` and `config.apiUrl`.
 
 Runner settings the chart models live under `config`. Anything else can be
 passed through `extraEnv`, which is rendered into the ConfigMap. `extraEnv`
 cannot override chart-managed variables, and names that look like secrets
-(`*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `*_API_KEY`, ...) fail the render; the
-runner token comes only from `existingSecret`.
+(`*_TOKEN`, `*_SECRET`, `*_PASSWORD`, `*_API_KEY`, ...) fail the render.
+
+## Keyless authentication on EKS
+
+Set the runner group's AWS auth method to `sts-bound` and bind the runner to
+the AWS account, region and role. The ServiceAccount's Pod Identity role must
+match the binding's `RunnerRoleARN`. Use a runner image that refreshes bound
+STS tokens and set `config.apiUrl` to the runner API used for that binding.
+
+Start with `values.example.yaml`, remove `existingSecret` and set
+`config.authMethod: sts-bound`. See `ci/test-values.yaml` for a complete example.
+The runner signs in using its role and refreshes the token in memory.
+For Secret authentication leave `config.authMethod` empty.
+
+## Deployment
 
 The chart does not create Kubernetes RBAC, NetworkPolicies, Istio resources, or
 admission policies. The runner obtains deployment access by assuming the
@@ -24,7 +37,7 @@ separately managed maintenance role.
 
 ```sh
 helm upgrade --install runner oci://ghcr.io/nuonco/charts/runner \
-  --version 0.1.0 \
+  --version 0.2.0 \
   --namespace nuon-runner \
   --values values.example.yaml
 ```

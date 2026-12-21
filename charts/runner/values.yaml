@@ -3,6 +3,8 @@ config:
   runnerId: ""
   # required
   apiUrl: ""
+  # Set to sts-bound to use EKS Pod Identity without existingSecret.
+  authMethod: ""
   debug: false
 
 # Additional runner env vars the chart does not model in config. Rendered into

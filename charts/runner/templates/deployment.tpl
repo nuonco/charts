@@ -1,4 +1,10 @@
-{{- $secret := required "existingSecret is required" .Values.existingSecret -}}
+{{- $secret := .Values.existingSecret -}}
+{{- $method := .Values.config.authMethod | default "" -}}
+{{- if and $secret $method -}}
+{{- fail "existingSecret and config.authMethod are mutually exclusive" -}}
+{{- else if and (not $secret) (ne $method "sts-bound") -}}
+{{- fail "set existingSecret or config.authMethod=sts-bound" -}}
+{{- end -}}
 {{- $serviceAccount := required "podIdentity.existingServiceAccount is required" .Values.podIdentity.existingServiceAccount -}}
 {{- $repository := required "image.repository is required" .Values.image.repository -}}
 {{- $digest := .Values.image.digest | default "" -}}
@@ -48,16 +54,14 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- with .Values.podAnnotations }}
       annotations:
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
         checksum/config: {{ include (print $.Template.BasePath "/config_map.tpl") $ | sha256sum }}
-        checksum/secret-reference: {{ printf "%s:%s" $.Values.existingSecret $.Values.existingSecretKey | sha256sum }}
-      {{- else }}
-      annotations:
-        checksum/config: {{ include (print $.Template.BasePath "/config_map.tpl") $ | sha256sum }}
-        checksum/secret-reference: {{ printf "%s:%s" $.Values.existingSecret $.Values.existingSecretKey | sha256sum }}
-      {{- end }}
+        {{- if $secret }}
+        checksum/secret-reference: {{ printf "%s:%s" $secret .Values.existingSecretKey | sha256sum }}
+        {{- end }}
     spec:
       automountServiceAccountToken: false
       serviceAccountName: {{ $serviceAccount | quote }}
@@ -133,11 +137,13 @@ spec:
               value: {{ include "common.fullname" . | quote }}
             - name: DELETE_POD_ON_SHUTDOWN
               value: "false"
+            {{- if $secret }}
             - name: RUNNER_API_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ $secret | quote }}
                   key: {{ .Values.existingSecretKey | default "RUNNER_API_TOKEN" | quote }}
+            {{- end }}
           volumeMounts:
             - name: tmp
               mountPath: /tmp
